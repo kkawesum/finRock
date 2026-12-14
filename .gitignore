@@ -23,6 +23,8 @@ htmlcov/
 # IDE
 .vscode/
 .idea/
+data/state/
+data/metrics/
 
 # Terraform
 .terraform/

@@ -1,6 +1,10 @@
+import asyncio
 import time
+
 from enum import Enum
 from typing import Optional
+
+from src.exceptions import CircuitOpenError
 
 
 class CircuitState(Enum):
@@ -8,10 +12,6 @@ class CircuitState(Enum):
     CLOSED = "closed"
     OPEN = "open"
     HALF_OPEN = "half_open"
-
-
-class CircuitOpenError(Exception):
-    pass
 
 
 class CircuitBreaker:
@@ -25,48 +25,94 @@ class CircuitBreaker:
         self.failure_threshold = failure_threshold
         self.recovery_timeout = recovery_timeout
 
-        self.failure_count = 0
         self.state = CircuitState.CLOSED
-
+        self.failure_count = 0
         self.opened_at: Optional[float] = None
 
-    def before_request(self) -> None:
+        self.generation = 0
+        self.lock = asyncio.Lock()
 
-        if self.state == CircuitState.HALF_OPEN:
-            raise CircuitOpenError(
-                "Trial request already in progress"
-            )
+    async def before_request(self) -> int:
 
-        if self.state == CircuitState.OPEN:
+        async with self.lock:
 
-            elapsed = (
-                time.monotonic() - self.opened_at
-            )
+            if self.state == CircuitState.OPEN:
 
-            if elapsed >= self.recovery_timeout:
-
-                self.state = CircuitState.HALF_OPEN
-
-            else:
-
-                raise CircuitOpenError(
-                    "Circuit breaker is open"
+                elapsed = (
+                    time.monotonic() - self.opened_at
                 )
 
-    def record_success(self) -> None:
+                if elapsed < self.recovery_timeout:
 
-        self.failure_count = 0
-        self.opened_at = None
-        self.state = CircuitState.CLOSED
+                    raise CircuitOpenError(
+                        "Circuit is open"
+                    )
 
-    def record_failure(self) -> None:
+                self.state = CircuitState.HALF_OPEN
+                self.generation += 1
 
-        self.failure_count += 1
+                return self.generation
 
-        if (
-            self.state == CircuitState.HALF_OPEN
-            or self.failure_count >= self.failure_threshold
-        ):
+            if self.state == CircuitState.HALF_OPEN:
 
-            self.state = CircuitState.OPEN
-            self.opened_at = time.monotonic()
+                raise CircuitOpenError(
+                    "Recovery request in progress"
+                )
+
+            return self.generation
+
+    async def record_success(
+        self,
+        generation: int
+    ) -> None:
+
+        async with self.lock:
+
+            if generation != self.generation:
+                return
+
+            if self.state == CircuitState.HALF_OPEN:
+                self.generation += 1
+
+            self.state = CircuitState.CLOSED
+            self.failure_count = 0
+            self.opened_at = None
+
+    async def record_failure(
+        self,
+        generation: int
+    ) -> None:
+
+        async with self.lock:
+
+            if generation != self.generation:
+                return
+
+            self.failure_count += 1
+
+            if (
+                self.state == CircuitState.HALF_OPEN
+                or self.failure_count >=
+                self.failure_threshold
+            ):
+
+                self._open()
+
+    async def record_neutral(
+        self,
+        generation: int
+    ) -> None:
+
+        async with self.lock:
+
+            if generation != self.generation:
+                return
+
+            if self.state == CircuitState.HALF_OPEN:
+                self._open()
+
+    def _open(self) -> None:
+
+        self.state = CircuitState.OPEN
+        self.opened_at = time.monotonic()
+        self.generation += 1

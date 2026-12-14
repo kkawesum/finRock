@@ -36,6 +36,46 @@ class Settings(BaseSettings):
 
     environment: str = "development"
 
+    api_requests_per_minute: int = Field(
+        default=5,
+        gt=0
+    )
+
+    api_bucket_capacity: int = Field(
+        default=1,
+        ge=1
+    )
+
+    max_concurrent_requests: int = Field(
+        default=3,
+        ge=1
+    )
+
+    circuit_failure_threshold: int = Field(
+        default=5,
+        ge=1
+    )
+
+    circuit_recovery_timeout: int = Field(
+        default=60,
+        gt=0
+    )
+
+    checkpoint_db_path: str = (
+        "data/state/checkpoints.db"
+    )
+
+    incremental_overlap_days: int = Field(
+        default=3,
+        ge=0
+    )
+
+    data_quality_threshold: float = Field(
+        default=95.0,
+        ge=0,
+        le=100
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
